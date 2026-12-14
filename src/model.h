@@ -14,14 +14,19 @@ struct CurvePoint {
   double ppq = 0;   // position (take PPQ)
   double v = 0;     // value: semitones for pitch, 0..127 for slide/pressure
   int shape = kSmooth;  // shape of the segment that starts here
+  double tension = 0;   // for kBezier: -1..1 (bend of the segment)
 };
+
+// lanes: 0 = Pitch (semitones), 1 = Slide (CC74, 0..127), 2 = Pressure (channel pressure, 0..127)
+enum Lane { kPitch = 0, kSlide = 1, kPressure = 2 };
+inline double laneNeutral(int lane) { return lane == kSlide ? 64 : 0; }
 
 struct Note {
   int idx = -1;
   double s = 0, e = 0;    // start/end PPQ
   int ch = 0, pitch = 60, vel = 100;
   bool sel = false, muted = false;
-  std::vector<CurvePoint> pts; // pitch points inside the note (sorted)
+  std::vector<CurvePoint> L[3]; // points per lane inside the note (sorted)
 };
 
 inline double clampd(double v, double a, double b) { return v < a ? a : (v > b ? b : v); }
@@ -40,6 +45,7 @@ inline double eval(const std::vector<CurvePoint>& pts, double ppq, double neutra
         case kSmooth: t = t * t * (3 - 2 * t); break;
         case kFastStart: t = 1 - (1 - t) * (1 - t); break;
         case kFastEnd: t = t * t; break;
+        case kBezier: t = std::pow(t, std::exp(-a.tension * 1.6)); t = t * t * (3 - 2 * t); break;
         default: break;
       }
       return a.v + (b.v - a.v) * t;
@@ -55,8 +61,5 @@ inline int pb_raw(double semis, double range) {
 }
 inline double pb_semis(int raw, double range) { return (raw - 8192) / 8192.0 * range; }
 
-// Vibrato on top of a base curve, sampled into points.
-// start/end are 0..1 of the note, rate in Hz (uses seconds via secs()), depth in cents.
-struct Vibrato { double start = 0.15, end = 1.0, rate = 5.5, depth = 35; };
 
 } // namespace mep

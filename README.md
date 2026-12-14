@@ -1,6 +1,6 @@
 # Mep-MPE
 
-Ableton-style per-note pitch editing (MPE) inside REAPER's own MIDI editor. macOS (Apple Silicon and Intel).
+Ableton-style per-note expression editing (MPE: Pitch, Slide, Pressure) inside REAPER's own MIDI editor. macOS (Apple Silicon and Intel).
 Free, by Moksie Meppie. Part of the Mep-MIDI tools.
 
 ## Install
@@ -14,7 +14,11 @@ Free, by Moksie Meppie. Part of the Mep-MIDI tools.
 - Click **MPE** top-left in the piano roll, or run *Mep-MPE: Toggle note expression editing* (give it a shortcut).
 - **Points [P]**: click a note to add a point, drag points, double-click or Alt-click a point to delete it.
 - **Smooth [S]**: press on a note and drag to the target row for a smooth glide.
-- **Flat [0]**: click a note to remove its pitch curve. **Esc** leaves editing.
+- **Flat [0]**: click a note to remove its curve. **Esc** leaves editing.
+- **Pitch / Slide / Pressure**: choose the lane in the toolbar. Pitch is drawn on the notes;
+  Slide (CC74) and Pressure (channel pressure) get a panel at the bottom of the piano roll.
+- Drag the line between two points to bend it; double-click the line to add a point there.
+- Right-click (or Alt-click, or double-click) a point to delete it.
 - Hold **Shift** while dragging for free movement (no grid/semitone snap).
 - One piano-roll row = one semitone. Curves are normal pitch-bend MIDI on the note's own channel (2-16).
 
