@@ -498,7 +498,9 @@ static NSColor* rgb(int r, int g, int b, double a = 1) {
     for (const CurvePoint& p : n.pts) if (p.ppq < ppq - 0.5) keep.push_back(p);
     CurvePoint a; a.ppq = std::max(n.s, ppq); a.v = eval(n.pts, ppq, 0); a.shape = kSmooth;
     if (keep.empty() || a.ppq > keep.back().ppq + 0.5) keep.push_back(a);
-    CurvePoint c; c.ppq = std::min(n.e - 2, a.ppq + 1); c.v = a.v; c.shape = kSmooth;
+    double gridQN = MIDI_GetGrid(take, nullptr, nullptr);
+    double gridPPQ = MIDI_GetPPQPosFromProjQN(take, MIDI_GetProjQNFromPPQPos(take, a.ppq) + gridQN) - a.ppq;
+    CurvePoint c; c.ppq = std::min(n.e - 2, a.ppq + std::max(1.0, gridPPQ)); c.v = a.v; c.shape = kSmooth;
     keep.push_back(c);
     n.pts = keep;
     dragPoint = (int)n.pts.size() - 1;
@@ -522,7 +524,18 @@ static NSColor* rgb(int r, int g, int b, double a = 1) {
   CurvePoint& p = n.pts[dragPoint];
   double lo = (dragPoint > 0) ? n.pts[dragPoint - 1].ppq + 1 : n.s;
   double hi = (dragPoint + 1 < (int)n.pts.size()) ? n.pts[dragPoint + 1].ppq - 1 : n.e - 2;
-  double ppq = clampd(snapPPQ(g_model.take, ppqOf(q.x), freeMove), lo, hi);
+  double ppq;
+  if (g_mode == kModeSmooth && dragPoint == (int)n.pts.size() - 1 && dragPoint > 0) {
+    // glide target: follows the mouse freely in time (grid snap would make it a jump),
+    // and is at least one grid step (or the rest of the note) long
+    double a = n.pts[dragPoint - 1].ppq;
+    double gridQN = MIDI_GetGrid(g_model.take, nullptr, nullptr);
+    double gridPPQ = MIDI_GetPPQPosFromProjQN(g_model.take, MIDI_GetProjQNFromPPQPos(g_model.take, a) + gridQN) - a;
+    double minLen = std::min(std::max(gridPPQ, 1.0), std::max(1.0, n.e - 2 - a));
+    ppq = clampd(ppqOf(q.x), a + minLen, hi);
+  } else {
+    ppq = clampd(snapPPQ(g_model.take, ppqOf(q.x), freeMove), lo, hi);
+  }
   if (dragPoint == 0) ppq = n.s;                         // the first point stays at the note start
   double v = semisAt(n, q.y);
   if (!freeMove) v = std::round(v);
