@@ -254,6 +254,60 @@ static void writePitch(MediaItem_Take* take, Note& n) {
 }
 
 // ------------------------------------------------------------------
+// Keeping notes clean after normal editing (new notes, moved notes)
+//  * a plain note that overlaps a bent note on the same channel moves to a free channel
+//  * a note that would start with a bend left over from an earlier note gets a
+//    neutral pitch bend at its start
+// Runs after the MIDI changed, when no mouse button is down. No undo point of its own.
+// ------------------------------------------------------------------
+static bool reconcile(MediaItem_Take* take) {
+  bool changed = false;
+  double range = bendRange();
+  std::vector<Note>& notes = g_model.notes;
+  // 1. overlaps on a member channel where one note has a curve
+  for (Note& n : notes) {
+    if (n.ch < 1 || !n.pts.empty()) continue;
+    bool clash = false;
+    for (const Note& o : notes)
+      if (o.idx != n.idx && o.ch == n.ch && !o.pts.empty() && o.s < n.e && o.e > n.s) clash = true;
+    if (!clash) continue;
+    for (int c = 1; c < 16; ++c) {
+      if (!overlapsSameChannel(n, c)) {
+        MIDI_SetNote(take, n.idx, nullptr, nullptr, nullptr, nullptr, &c, nullptr, nullptr, nullptr);
+        n.ch = c; changed = true; break;
+      }
+    }
+  }
+  // 2. leftover bend at the start of a note
+  int notecnt = 0, cccnt = 0, txt = 0;
+  MIDI_CountEvts(take, &notecnt, &cccnt, &txt);
+  struct Ev { double ppq; int raw; };
+  std::vector<std::vector<Ev>> perCh(16);
+  for (int i = 0; i < cccnt; ++i) {
+    bool sel, mut; double ppq; int chanmsg, chan, m2, m3;
+    if (!MIDI_GetCC(take, i, &sel, &mut, &ppq, &chanmsg, &chan, &m2, &m3)) continue;
+    if (chanmsg == 0xE0 && chan >= 1 && chan < 16) perCh[chan].push_back({ppq, m3 * 128 + m2});
+  }
+  for (auto& v : perCh) std::sort(v.begin(), v.end(), [](const Ev& a, const Ev& b) { return a.ppq < b.ppq; });
+  int neutral = pb_raw(0, range);
+  for (const Note& n : notes) {
+    if (n.ch < 1 || n.ch >= 16) continue;
+    const std::vector<Ev>& ev = perCh[n.ch];
+    bool atStart = false; int before = neutral;
+    for (const Ev& e : ev) {
+      if (std::fabs(e.ppq - n.s) < 0.5) atStart = true;
+      if (e.ppq < n.s - 0.5) before = e.raw;
+    }
+    if (!atStart && before != neutral) {
+      MIDI_InsertCC(take, false, n.muted, n.s, 0xE0, n.ch, neutral & 127, neutral >> 7);
+      changed = true;
+    }
+  }
+  if (changed) MIDI_Sort(take);
+  return changed;
+}
+
+// ------------------------------------------------------------------
 // Screen mapping (overlay coordinates = piano roll client coordinates)
 // ------------------------------------------------------------------
 static double xOf(double ppq) { return (ppq - g_view.start) * g_view.hzoom; }
@@ -625,7 +679,12 @@ static void tick() {
   if (take != g_model.take) { loadModel(take); g_overlay->selNote = -1; dirty = true; }
   else if (!(g_overlay->dragging)) {
     std::string h = takeHash(take);
-    if (h != g_model.hash) { loadModel(take); dirty = true; }
+    if (h != g_model.hash) {
+      loadModel(take); dirty = true;
+      // tidy up after normal editing, once the mouse is released
+      if ([NSEvent pressedMouseButtons] == 0 && reconcile(take)) loadModel(take);
+      else if ([NSEvent pressedMouseButtons] != 0) g_model.hash.clear();   // check again later
+    }
   }
   // the view: fast while the mouse is over the editor (scroll/zoom), slow otherwise
   double t = now();
