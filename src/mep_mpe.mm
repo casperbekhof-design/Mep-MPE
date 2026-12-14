@@ -17,6 +17,7 @@
 #include <cstring>
 #include <cmath>
 #include <cstdio>
+#include <set>
 
 #define SWELL_PROVIDED_BY_APP
 #define REAPERAPI_IMPLEMENT
@@ -89,6 +90,8 @@ struct Model {
 };
 
 static Model g_model;
+static std::set<std::string> g_owned;   // notes edited with Mep-MPE this session ("start:pitch")
+static std::string noteKey(double s, int pitch) { char b[64]; snprintf(b, sizeof(b), "%.0f:%d", s, pitch); return b; }
 static View g_view;
 static double g_viewReadT = 0;
 static std::string g_viewSig;
@@ -171,11 +174,17 @@ static void loadModel(MediaItem_Take* take) {
     if (chanmsg != 0xE0 || chan < 1) continue;
     int shape = 0; double bz = 0;
     MIDI_GetCCShape(take, i, &shape, &bz);
+    // the event belongs to the note on this channel that started last before it
+    Note* owner = nullptr;
     for (Note& n : g_model.notes) {
       if (n.ch == chan && ppq >= n.s - 0.5 && ppq < n.e - 0.5) {
-        CurvePoint pt; pt.ppq = ppq; pt.v = pb_semis(m3 * 128 + m2, range); pt.shape = shape;
-        n.pts.push_back(pt);
+        if (!owner || n.s > owner->s + 0.5 ||
+            (std::fabs(n.s - owner->s) < 0.5 && g_owned.count(noteKey(n.s, n.pitch)))) owner = &n;
       }
+    }
+    if (owner) {
+      CurvePoint pt; pt.ppq = ppq; pt.v = pb_semis(m3 * 128 + m2, range); pt.shape = shape;
+      owner->pts.push_back(pt);
     }
   }
   for (Note& n : g_model.notes)
@@ -209,6 +218,7 @@ static int ensureChannel(MediaItem_Take* take, Note& n) {
 // Replace the pitch bend of one note with its points.
 static void writePitch(MediaItem_Take* take, Note& n) {
   if (ensureChannel(take, n) < 0) return;
+  g_owned.insert(noteKey(n.s, n.pitch));
   double range = bendRange();
   int notecnt = 0, cccnt = 0, txt = 0;
   MIDI_CountEvts(take, &notecnt, &cccnt, &txt);
@@ -264,17 +274,34 @@ static bool reconcile(MediaItem_Take* take) {
   bool changed = false;
   double range = bendRange();
   std::vector<Note>& notes = g_model.notes;
-  // 1. overlaps on a member channel where one note has a curve
-  for (Note& n : notes) {
-    if (n.ch < 1 || !n.pts.empty()) continue;
-    bool clash = false;
-    for (const Note& o : notes)
-      if (o.idx != n.idx && o.ch == n.ch && !o.pts.empty() && o.s < n.e && o.e > n.s) clash = true;
-    if (!clash) continue;
-    for (int c = 1; c < 16; ++c) {
-      if (!overlapsSameChannel(n, c)) {
-        MIDI_SetNote(take, n.idx, nullptr, nullptr, nullptr, nullptr, &c, nullptr, nullptr, nullptr);
-        n.ch = c; changed = true; break;
+  // 1. two notes overlapping on one member channel: one of them moves to a free channel.
+  //    Keep the note that owns the curve (edited with Mep-MPE, or has its own start bend).
+  int notecnt0 = 0, cccnt0 = 0, txt0 = 0;
+  MIDI_CountEvts(take, &notecnt0, &cccnt0, &txt0);
+  std::set<std::string> hasStartBend;
+  for (int i = 0; i < cccnt0; ++i) {
+    bool sel, mut; double ppq; int chanmsg, chan, m2, m3;
+    if (!MIDI_GetCC(take, i, &sel, &mut, &ppq, &chanmsg, &chan, &m2, &m3)) continue;
+    if (chanmsg != 0xE0 || chan < 1) continue;
+    char k[64]; snprintf(k, sizeof(k), "%d:%.0f", chan, ppq);
+    hasStartBend.insert(k);
+  }
+  auto owns = [&](const Note& n) {
+    if (g_owned.count(noteKey(n.s, n.pitch))) return 2;
+    char k[64]; snprintf(k, sizeof(k), "%d:%.0f", n.ch, n.s);
+    return hasStartBend.count(k) ? 1 : 0;
+  };
+  for (size_t i = 0; i < notes.size(); ++i) {
+    for (size_t j = i + 1; j < notes.size(); ++j) {
+      Note& a = notes[i]; Note& b = notes[j];
+      if (a.ch < 1 || a.ch != b.ch || !(a.s < b.e && a.e > b.s)) continue;
+      if (a.pts.empty() && b.pts.empty() && owns(a) == 0 && owns(b) == 0) continue;   // plain notes: leave alone
+      Note& mover = (owns(a) >= owns(b)) ? b : a;
+      for (int c = 1; c < 16; ++c) {
+        if (!overlapsSameChannel(mover, c)) {
+          MIDI_SetNote(take, mover.idx, nullptr, nullptr, nullptr, nullptr, &c, nullptr, nullptr, nullptr);
+          mover.ch = c; mover.pts.clear(); changed = true; break;
+        }
       }
     }
   }
