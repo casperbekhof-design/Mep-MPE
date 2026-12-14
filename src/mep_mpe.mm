@@ -47,6 +47,7 @@
 #define REAPERAPI_WANT_GetExtState
 #define REAPERAPI_WANT_SetExtState
 #define REAPERAPI_WANT_RefreshToolbar2
+#define REAPERAPI_WANT_GetSetMediaItemTakeInfo_String
 #include "reaper_plugin_functions.h"
 // SWELL defines min/max as macros; we use std::min/std::max
 #undef min
@@ -92,6 +93,29 @@ struct Model {
 static Model g_model;
 static std::set<std::string> g_owned;   // notes edited with Mep-MPE this session ("start:pitch")
 static std::string noteKey(double s, int pitch) { char b[64]; snprintf(b, sizeof(b), "%.0f:%d", s, pitch); return b; }
+static MediaItem_Take* g_ownedTake = nullptr;
+
+// which notes carry a Mep-MPE curve is kept in the take, so it survives restarts
+static void loadOwned(MediaItem_Take* take) {
+  g_owned.clear(); g_ownedTake = take;
+  static char buf[65536];
+  buf[0] = 0;
+  if (!GetSetMediaItemTakeInfo_String(take, "P_EXT:MepMPE_owned", buf, false)) return;
+  std::string all(buf);
+  size_t p = 0;
+  while (p < all.size()) {
+    size_t q = all.find(';', p);
+    if (q == std::string::npos) q = all.size();
+    if (q > p) g_owned.insert(all.substr(p, q - p));
+    p = q + 1;
+  }
+}
+static void saveOwned(MediaItem_Take* take) {
+  std::string all;
+  for (const std::string& k : g_owned) { if (all.size() > 60000) break; all += k; all += ';'; }
+  std::vector<char> buf(all.begin(), all.end()); buf.push_back(0);
+  GetSetMediaItemTakeInfo_String(take, "P_EXT:MepMPE_owned", buf.data(), true);
+}
 static View g_view;
 static double g_viewReadT = 0;
 static std::string g_viewSig;
@@ -156,6 +180,7 @@ static std::string takeHash(MediaItem_Take* take) {
 }
 
 static void loadModel(MediaItem_Take* take) {
+  if (take != g_ownedTake) loadOwned(take);
   g_model.take = take;
   g_model.hash = takeHash(take);
   g_model.notes.clear();
@@ -219,6 +244,7 @@ static int ensureChannel(MediaItem_Take* take, Note& n) {
 static void writePitch(MediaItem_Take* take, Note& n) {
   if (ensureChannel(take, n) < 0) return;
   g_owned.insert(noteKey(n.s, n.pitch));
+  saveOwned(take);
   double range = bendRange();
   int notecnt = 0, cccnt = 0, txt = 0;
   MIDI_CountEvts(take, &notecnt, &cccnt, &txt);
