@@ -497,8 +497,8 @@ static NSColor* rgb(int r, int g, int b, double a = 1) {
     [path setLineWidth:g_editing ? (selected ? 2.5 : 2.0) : 1.5];
     [(has ? rgb(255, 61, 165, alpha) : rgb(255, 255, 255, 0.35)) setStroke];
     [path stroke];
-    // handles on the selected note
-    if (selected) {
+    // handles on the selected note (not for dense curves such as an LFO: too many points)
+    if (selected && n.pts.size() <= 24) {
       for (size_t k = 0; k < n.pts.size(); ++k) {
         double px = xOf(n.pts[k].ppq), py = yOf(n, n.pts[k].v);
         double r = ((int)k == hoverPoint && (int)ni == hoverNote) ? 6 : 4.5;
@@ -529,6 +529,7 @@ static NSColor* rgb(int r, int g, int b, double a = 1) {
 - (int)pointAt:(NSPoint)q note:(int)ni {
   if (ni < 0) return -1;
   const Note& n = g_model.notes[ni];
+  if (n.pts.size() > 24) return -1;
   int best = -1; double bd = 10 * 10;
   for (size_t k = 0; k < n.pts.size(); ++k) {
     double dx = xOf(n.pts[k].ppq) - q.x, dy = yOf(n, n.pts[k].v) - q.y;
