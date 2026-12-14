@@ -47,6 +47,9 @@
 #define REAPERAPI_WANT_SetExtState
 #define REAPERAPI_WANT_RefreshToolbar2
 #include "reaper_plugin_functions.h"
+// SWELL defines min/max as macros; we use std::min/std::max
+#undef min
+#undef max
 
 #include "model.h"
 
@@ -170,13 +173,13 @@ static void loadModel(MediaItem_Take* take) {
     MIDI_GetCCShape(take, i, &shape, &bz);
     for (Note& n : g_model.notes) {
       if (n.ch == chan && ppq >= n.s - 0.5 && ppq < n.e - 0.5) {
-        Point pt; pt.ppq = ppq; pt.v = pb_semis(m3 * 128 + m2, range); pt.shape = shape;
+        CurvePoint pt; pt.ppq = ppq; pt.v = pb_semis(m3 * 128 + m2, range); pt.shape = shape;
         n.pts.push_back(pt);
       }
     }
   }
   for (Note& n : g_model.notes)
-    std::sort(n.pts.begin(), n.pts.end(), [](const Point& a, const Point& b) { return a.ppq < b.ppq; });
+    std::sort(n.pts.begin(), n.pts.end(), [](const CurvePoint& a, const CurvePoint& b) { return a.ppq < b.ppq; });
 }
 
 // ------------------------------------------------------------------
@@ -214,7 +217,7 @@ static void writePitch(MediaItem_Take* take, Note& n) {
     if (!MIDI_GetCC(take, i, &sel, &mut, &ppq, &chanmsg, &chan, &m2, &m3)) continue;
     if (chanmsg == 0xE0 && chan == n.ch && ppq >= n.s - 0.5 && ppq < n.e - 0.5) MIDI_DeleteCC(take, i);
   }
-  for (const Point& p : n.pts) {
+  for (const CurvePoint& p : n.pts) {
     int raw = pb_raw(p.v, range);
     MIDI_InsertCC(take, false, n.muted, std::floor(p.ppq + 0.5), 0xE0, n.ch, raw & 127, raw >> 7);
   }
@@ -239,11 +242,11 @@ static void writePitch(MediaItem_Take* take, Note& n) {
   for (Note& o : g_model.notes) {
     if (o.idx == n.idx || o.ch != n.ch) continue;
     bool hasStart = false;
-    for (const Point& p : o.pts) if (std::fabs(p.ppq - o.s) < 0.5) hasStart = true;
+    for (const CurvePoint& p : o.pts) if (std::fabs(p.ppq - o.s) < 0.5) hasStart = true;
     if (!hasStart) {
       int raw = pb_raw(0, range);
       MIDI_InsertCC(take, false, o.muted, o.s, 0xE0, o.ch, raw & 127, raw >> 7);
-      Point z; z.ppq = o.s; z.v = 0; z.shape = kSquare;
+      CurvePoint z; z.ppq = o.s; z.v = 0; z.shape = kSquare;
       o.pts.insert(o.pts.begin(), z);
     }
   }
@@ -486,23 +489,23 @@ static NSColor* rgb(int r, int g, int b, double a = 1) {
   double ppq = clampd(snapPPQ(take, ppqOf(q.x), freeMove), n.s, n.e - 2);
   double v = std::round(semisAt(n, q.y));
   if (n.pts.empty() || n.pts.front().ppq > n.s + 0.5) {   // curves always start at the note start
-    Point st; st.ppq = n.s; st.v = n.pts.empty() ? 0 : eval(n.pts, n.s, 0); st.shape = kSmooth;
+    CurvePoint st; st.ppq = n.s; st.v = n.pts.empty() ? 0 : eval(n.pts, n.s, 0); st.shape = kSmooth;
     n.pts.insert(n.pts.begin(), st);
   }
   if (g_mode == kModeSmooth) {
     // glide: a point where you press (current value) and one that follows the mouse
-    std::vector<Point> keep;
-    for (const Point& p : n.pts) if (p.ppq < ppq - 0.5) keep.push_back(p);
-    Point a; a.ppq = std::max(n.s, ppq); a.v = eval(n.pts, ppq, 0); a.shape = kSmooth;
+    std::vector<CurvePoint> keep;
+    for (const CurvePoint& p : n.pts) if (p.ppq < ppq - 0.5) keep.push_back(p);
+    CurvePoint a; a.ppq = std::max(n.s, ppq); a.v = eval(n.pts, ppq, 0); a.shape = kSmooth;
     if (keep.empty() || a.ppq > keep.back().ppq + 0.5) keep.push_back(a);
-    Point c; c.ppq = std::min(n.e - 2, a.ppq + 1); c.v = a.v; c.shape = kSmooth;
+    CurvePoint c; c.ppq = std::min(n.e - 2, a.ppq + 1); c.v = a.v; c.shape = kSmooth;
     keep.push_back(c);
     n.pts = keep;
     dragPoint = (int)n.pts.size() - 1;
   } else {
-    Point p; p.ppq = std::max(n.s + 1, ppq); p.v = v; p.shape = kSmooth;
+    CurvePoint p; p.ppq = std::max(n.s + 1, ppq); p.v = v; p.shape = kSmooth;
     n.pts.push_back(p);
-    std::sort(n.pts.begin(), n.pts.end(), [](const Point& x, const Point& y) { return x.ppq < y.ppq; });
+    std::sort(n.pts.begin(), n.pts.end(), [](const CurvePoint& x, const CurvePoint& y) { return x.ppq < y.ppq; });
     for (size_t k = 0; k < n.pts.size(); ++k) if (n.pts[k].ppq == p.ppq && n.pts[k].v == p.v) dragPoint = (int)k;
   }
   writePitch(take, n);
@@ -516,7 +519,7 @@ static NSColor* rgb(int r, int g, int b, double a = 1) {
   NSPoint q = [self convertPoint:[e locationInWindow] fromView:nil];
   bool freeMove = ([e modifierFlags] & NSEventModifierFlagShift) != 0;
   Note& n = g_model.notes[selNote];
-  Point& p = n.pts[dragPoint];
+  CurvePoint& p = n.pts[dragPoint];
   double lo = (dragPoint > 0) ? n.pts[dragPoint - 1].ppq + 1 : n.s;
   double hi = (dragPoint + 1 < (int)n.pts.size()) ? n.pts[dragPoint + 1].ppq - 1 : n.e - 2;
   double ppq = clampd(snapPPQ(g_model.take, ppqOf(q.x), freeMove), lo, hi);
