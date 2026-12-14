@@ -304,12 +304,16 @@ static NSColor* rgb(int r, int g, int b, double a = 1) {
 - (NSView*)hitTest:(NSPoint)p {
   NSPoint q = [self convertPoint:p fromView:[self superview]];
   if (NSPointInRect(q, toolbarRect())) return self;
-  if (g_editing && g_view.ok && q.y >= g_view.rulerH && q.y < self.bounds.size.height - g_view.lanesH) return self;
+  if (g_editing && g_view.ok && q.y >= g_view.rulerH && q.y < self.bounds.size.height - g_view.lanesH) {
+    // only notes, points and the selected curve are ours; empty space stays REAPER's,
+    // so you can still draw new notes or make a selection with MPE on
+    if ([self pointAt:q note:selNote] >= 0 || [self nearCurve:q note:selNote] || [self noteAt:q] >= 0) return self;
+  }
   return nil;  // everything else goes to REAPER
 }
 
 - (void)resetCursorRects {
-  if (g_editing) [self addCursorRect:self.bounds cursor:[NSCursor crosshairCursor]];
+  // REAPER keeps its own cursors; ours shows only while dragging a curve
 }
 
 // --- toolbar ---
